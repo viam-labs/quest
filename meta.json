@@ -1,0 +1,34 @@
+{
+  "$schema": "https://dl.viam.dev/module.schema.json",
+  "module_id": "viam:quest",
+  "visibility": "private",
+  "url": "https://github.com/viam-labs/quest",
+  "description": "Meta Quest controllers as a Viam pose tracker and input controller, fed by the Quest Godot app over USB",
+  "markdown_link": "README.md",
+  "entrypoint": "bin/quest",
+  "first_run": "",
+  "build": {
+    "build": "make module.tar.gz",
+    "setup": "make setup",
+    "path": "module.tar.gz",
+    "arch": [
+      "linux/amd64",
+      "linux/arm64",
+      "darwin/arm64"
+    ]
+  },
+  "models": [
+    {
+      "api": "rdk:component:pose_tracker",
+      "model": "viam:quest:controller-pose-tracker",
+      "short_description": "Poses of the left and right Quest controllers, in millimetres and Viam axes",
+      "markdown_link": "README.md#model-viamquestcontroller-pose-tracker"
+    },
+    {
+      "api": "rdk:component:input_controller",
+      "model": "viam:quest:controller-input",
+      "short_description": "One Quest controller's trigger, grip, thumbstick and buttons",
+      "markdown_link": "README.md#model-viamquestcontroller-input"
+    }
+  ]
+}

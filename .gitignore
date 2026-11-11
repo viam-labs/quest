@@ -31,3 +31,14 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Build outputs
+bin
+*.tar.gz
+
+# Viam reload files
+.VIAM_RELOAD_ARCHIVE.tar.gz
+reload-*/
+
+# Local machine configs used for testing
+local-*.json

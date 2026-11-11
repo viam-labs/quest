@@ -1,0 +1,258 @@
+package questviammodule
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sync"
+	"time"
+
+	"go.viam.com/rdk/components/input"
+	"go.viam.com/rdk/logging"
+	"go.viam.com/rdk/resource"
+)
+
+// ControllerInputModel exposes one Quest controller's buttons, trigger, grip and
+// thumbstick as a standard input controller.
+var ControllerInputModel = resource.NewModel("viam", "quest", "controller-input")
+
+// How each Quest input appears as an input controller control.
+const (
+	ThumbstickXControl    = input.AbsoluteX   // thumbstick left/right, -1 to 1
+	ThumbstickYControl    = input.AbsoluteY   // thumbstick down/up, -1 to 1
+	TriggerControl        = input.AbsoluteZ   // index trigger, 0 to 1
+	GripControl           = input.AbsoluteRZ  // side grip, 0 to 1
+	GripPressedControl    = input.ButtonLT    // grip squeezed past the threshold
+	TriggerPressedControl = input.ButtonRT    // trigger pulled past the threshold
+	LowerFaceControl      = input.ButtonSouth // A on the right controller, X on the left
+	UpperFaceControl      = input.ButtonNorth // B on the right controller, Y on the left
+	MenuControl           = input.ButtonMenu  // menu button (left controller)
+)
+
+// A grip or trigger counts as pressed above pressThreshold and released below
+// releaseThreshold. The gap stops a half-held squeeze from flickering.
+const (
+	pressThreshold   = 0.6
+	releaseThreshold = 0.4
+	// Axis changes smaller than this are not reported as events.
+	axisDeadband = 0.01
+)
+
+var controllerInputControls = []input.Control{
+	ThumbstickXControl, ThumbstickYControl, TriggerControl, GripControl,
+	GripPressedControl, TriggerPressedControl, LowerFaceControl, UpperFaceControl, MenuControl,
+}
+
+func init() {
+	resource.RegisterComponent(input.API, ControllerInputModel,
+		resource.Registration[input.Controller, *ControllerInputConfig]{
+			Constructor: newControllerInput,
+		})
+}
+
+// ControllerInputConfig is the input controller's attributes.
+type ControllerInputConfig struct {
+	StreamConfig
+	// Hand is "left" or "right".
+	Hand string `json:"hand"`
+}
+
+// Validate checks the attributes. The input controller depends on nothing.
+func (c *ControllerInputConfig) Validate(path string) ([]string, []string, error) {
+	if c.Hand != LeftBody && c.Hand != RightBody {
+		return nil, nil, fmt.Errorf("%s: hand must be %q or %q", path, LeftBody, RightBody)
+	}
+	return nil, nil, c.StreamConfig.validate(path)
+}
+
+type controllerInput struct {
+	resource.Named
+
+	logger        logging.Logger
+	hand          string
+	stream        *ControllerStream
+	unsubscribe   func()
+	releaseStream func()
+
+	mu        sync.Mutex
+	events    map[input.Control]input.Event
+	callbacks map[input.Control]map[input.EventType][]input.ControlFunction
+}
+
+func newControllerInput(
+	_ context.Context, _ resource.Dependencies, rawConf resource.Config, logger logging.Logger,
+) (input.Controller, error) {
+	conf, err := resource.NativeConfig[*ControllerInputConfig](rawConf)
+	if err != nil {
+		return nil, err
+	}
+	addr := conf.addr()
+	stream, err := acquireSharedStream(addr, conf.staleAfter(), logger)
+	if err != nil {
+		return nil, err
+	}
+	return newControllerInputFromStream(rawConf.ResourceName(), conf.Hand, stream, func() { releaseSharedStream(addr) }, logger), nil
+}
+
+func newControllerInputFromStream(
+	name resource.Name, hand string, stream *ControllerStream, releaseStream func(), logger logging.Logger,
+) *controllerInput {
+	c := &controllerInput{
+		Named:         name.AsNamed(),
+		logger:        logger,
+		hand:          hand,
+		stream:        stream,
+		releaseStream: releaseStream,
+		events:        map[input.Control]input.Event{},
+		callbacks:     map[input.Control]map[input.EventType][]input.ControlFunction{},
+	}
+	now := time.Now()
+	for _, control := range controllerInputControls {
+		eventType := input.PositionChangeAbs
+		if isButton(control) {
+			eventType = input.ButtonRelease
+		}
+		c.events[control] = input.Event{Time: now, Event: eventType, Control: control, Value: 0}
+	}
+	c.unsubscribe = stream.Subscribe(c.handleFrame)
+	return c
+}
+
+func isButton(control input.Control) bool {
+	switch control {
+	case GripPressedControl, TriggerPressedControl, LowerFaceControl, UpperFaceControl, MenuControl:
+		return true
+	default:
+		return false
+	}
+}
+
+// handleFrame turns one frame into events for whatever changed. A stale stream
+// delivers an empty frame, which releases every button and zeroes every axis.
+func (c *controllerInput) handleFrame(frame Frame) {
+	hand := frame.Hand(c.hand)
+	now := time.Now()
+
+	type firing struct {
+		fn    input.ControlFunction
+		event input.Event
+	}
+	var firings []firing
+
+	c.mu.Lock()
+	update := func(event input.Event) {
+		c.events[event.Control] = event
+		byType := c.callbacks[event.Control]
+		for _, fn := range byType[event.Event] {
+			firings = append(firings, firing{fn, event})
+		}
+		if event.Event == input.ButtonPress || event.Event == input.ButtonRelease {
+			for _, fn := range byType[input.ButtonChange] {
+				firings = append(firings, firing{fn, event})
+			}
+		}
+		for _, fn := range byType[input.AllEvents] {
+			firings = append(firings, firing{fn, event})
+		}
+	}
+	axis := func(control input.Control, value float64) {
+		last := c.events[control].Value
+		// Always report the return to exactly zero, so a released axis reads 0.
+		if math.Abs(value-last) < axisDeadband && !(value == 0 && last != 0) {
+			return
+		}
+		update(input.Event{Time: now, Event: input.PositionChangeAbs, Control: control, Value: value})
+	}
+	button := func(control input.Control, pressed bool) {
+		wasPressed := c.events[control].Value == 1
+		if pressed == wasPressed {
+			return
+		}
+		event := input.Event{Time: now, Event: input.ButtonRelease, Control: control, Value: 0}
+		if pressed {
+			event.Event, event.Value = input.ButtonPress, 1
+		}
+		update(event)
+	}
+	analogButton := func(control input.Control, value float64) {
+		wasPressed := c.events[control].Value == 1
+		button(control, value > pressThreshold || (wasPressed && value > releaseThreshold))
+	}
+
+	axis(ThumbstickXControl, hand.Stick[0])
+	axis(ThumbstickYControl, hand.Stick[1])
+	axis(TriggerControl, hand.Trigger)
+	axis(GripControl, hand.Grip)
+	analogButton(GripPressedControl, hand.Grip)
+	analogButton(TriggerPressedControl, hand.Trigger)
+	button(LowerFaceControl, hand.AX)
+	button(UpperFaceControl, hand.BY)
+	button(MenuControl, hand.Menu)
+	c.mu.Unlock()
+
+	// Callbacks run outside the lock so they can call back into this controller.
+	ctx := context.Background()
+	for _, f := range firings {
+		f.fn(ctx, f.event)
+	}
+}
+
+func (c *controllerInput) Controls(context.Context, map[string]interface{}) ([]input.Control, error) {
+	return append([]input.Control(nil), controllerInputControls...), nil
+}
+
+func (c *controllerInput) Events(context.Context, map[string]interface{}) (map[input.Control]input.Event, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	events := make(map[input.Control]input.Event, len(c.events))
+	for control, event := range c.events {
+		events[control] = event
+	}
+	return events, nil
+}
+
+func (c *controllerInput) RegisterControlCallback(
+	_ context.Context, control input.Control, triggers []input.EventType, ctrlFunc input.ControlFunction, _ map[string]interface{},
+) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.events[control]; !ok {
+		return fmt.Errorf("the Quest controller has no control %q", control)
+	}
+	if c.callbacks[control] == nil {
+		c.callbacks[control] = map[input.EventType][]input.ControlFunction{}
+	}
+	for _, trigger := range triggers {
+		if ctrlFunc == nil {
+			delete(c.callbacks[control], trigger)
+			continue
+		}
+		c.callbacks[control][trigger] = append(c.callbacks[control][trigger], ctrlFunc)
+	}
+	return nil
+}
+
+// DoCommand supports {"command": "status"}.
+func (c *controllerInput) DoCommand(_ context.Context, cmd map[string]interface{}) (map[string]interface{}, error) {
+	if cmd["command"] == "status" {
+		return c.stream.Status(), nil
+	}
+	return nil, fmt.Errorf("unknown command %v: the only command is \"status\"", cmd["command"])
+}
+
+// Status reports the connection to the Quest app.
+func (c *controllerInput) Status(context.Context) (map[string]interface{}, error) {
+	return c.stream.Status(), nil
+}
+
+func (c *controllerInput) Close(context.Context) error {
+	if c.unsubscribe != nil {
+		c.unsubscribe()
+		c.unsubscribe = nil
+	}
+	if c.releaseStream != nil {
+		c.releaseStream()
+		c.releaseStream = nil
+	}
+	return nil
+}
