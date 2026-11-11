@@ -39,11 +39,11 @@ untracked and releases every button.
 Reports the bodies `left` and `right`. A controller that is not tracked is left
 out of the result.
 
-Poses are in millimetres and Viam's axes, in the component's own frame:
+Poses are in millimeters and Viam's axes, in the component's own frame:
 
 | | Quest (OpenXR) | Reported |
 |---|---|---|
-| Units | metres | millimetres |
+| Units | meters | millimeters |
 | X | right | forward |
 | Y | up | left |
 | Z | towards the user | up |

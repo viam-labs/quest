@@ -8,8 +8,8 @@ import (
 // openXRToViamPose converts a controller pose from the Quest's OpenXR frame to
 // Viam's conventions.
 //
-//	OpenXR: metres,      X right,   Y up,   Z towards the user (forward is -Z)
-//	Viam:   millimetres, X forward, Y left, Z up
+//	OpenXR: meters,      X right,   Y up,   Z towards the user (forward is -Z)
+//	Viam:   millimeters, X forward, Y left, Z up
 //
 // Both are right-handed, so this is a pure relabelling of axes:
 //
@@ -18,11 +18,11 @@ import (
 // The same relabelling applies to the rotation, so a controller pointing forward
 // with its top up has the identity orientation in both.
 func openXRToViamPose(pos [3]float64, quatXYZW [4]float64) spatialmath.Pose {
-	const metresToMillimetres = 1000.0
+	const metersToMillimeters = 1000.0
 	point := r3.Vector{
-		X: -pos[2] * metresToMillimetres,
-		Y: -pos[0] * metresToMillimetres,
-		Z: pos[1] * metresToMillimetres,
+		X: -pos[2] * metersToMillimeters,
+		Y: -pos[0] * metersToMillimeters,
+		Z: pos[1] * metersToMillimeters,
 	}
 	qx, qy, qz, qw := quatXYZW[0], quatXYZW[1], quatXYZW[2], quatXYZW[3]
 	if qx == 0 && qy == 0 && qz == 0 && qw == 0 {

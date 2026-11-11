@@ -71,7 +71,7 @@ func newControllerPoseTrackerFromStream(
 	}
 }
 
-// Poses returns the pose of each tracked controller, in millimetres and Viam's
+// Poses returns the pose of each tracked controller, in millimeters and Viam's
 // axes, in this component's own frame. A controller that is not tracked, or any
 // controller while the stream is stale, is left out of the map: consumers such as
 // viam:teleop:clutch treat a missing body as "not tracked" and stop.

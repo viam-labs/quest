@@ -21,7 +21,7 @@
     {
       "api": "rdk:component:pose_tracker",
       "model": "viam:quest:controller-pose-tracker",
-      "short_description": "Poses of the left and right Quest controllers, in millimetres and Viam axes",
+      "short_description": "Poses of the left and right Quest controllers, in millimeters and Viam axes",
       "markdown_link": "README.md#model-viamquestcontroller-pose-tracker"
     },
     {

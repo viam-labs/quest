@@ -26,7 +26,7 @@ const (
 )
 
 // HandState is one controller's state as sent by the Quest app: raw OpenXR
-// values, metres, Y up.
+// values, meters, Y up.
 type HandState struct {
 	Tracked bool       `json:"tracked"`
 	Pos     [3]float64 `json:"pos"`
