@@ -3,7 +3,7 @@
   "module_id": "viam:quest",
   "visibility": "private",
   "url": "https://github.com/viam-labs/quest",
-  "description": "Meta Quest controllers as a Viam pose tracker and input controller, fed by the Quest Godot app over USB",
+  "description": "Meta Quest controllers as a Viam pose tracker and input controller, fed over USB by the Quest Godot app (github.com/viam-labs/quest-godot-app)",
   "markdown_link": "README.md",
   "entrypoint": "bin/quest",
   "first_run": "",

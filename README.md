@@ -8,6 +8,13 @@ The module knows nothing about arms or teleoperation. It only reports where the
 controllers are and what is pressed, so any service that reads a pose tracker or
 an input controller can use it, for example `viam:teleop:clutch`.
 
+## Requires the Quest Godot app
+
+This module does nothing without the app running on the headset. Build and
+install it from [viam-labs/quest-godot-app](https://github.com/viam-labs/quest-godot-app);
+its README covers the Android setup, installing the APK, and the format of the
+stream this module reads.
+
 ## How the data arrives
 
 The Quest app connects to `127.0.0.1:9001` on the headset and writes one JSON
