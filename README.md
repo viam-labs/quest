@@ -6,7 +6,7 @@ which sends controller poses and button state over USB.
 
 The module knows nothing about arms or teleoperation. It only reports where the
 controllers are and what is pressed, so any service that reads a pose tracker or
-an input controller can use it, for example `viam:teleop:clutch`.
+an input controller can use it, for example [`viam:teleop:clutch`](https://github.com/viam-modules/teleop).
 
 ## Requires the Quest Godot app
 
