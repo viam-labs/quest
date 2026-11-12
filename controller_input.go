@@ -54,8 +54,10 @@ func init() {
 
 // ControllerInputConfig is the input controller's attributes.
 type ControllerInputConfig struct {
-	StreamConfig
-	TeleopLinkConfig
+	// RDK decodes attributes with mapstructure, which only flattens embedded
+	// structs when told to.
+	StreamConfig     `json:",squash"`
+	TeleopLinkConfig `json:",squash"`
 	// Hand is "left" or "right".
 	Hand string `json:"hand"`
 }

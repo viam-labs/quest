@@ -29,7 +29,9 @@ func init() {
 
 // ControllerPoseTrackerConfig is the pose tracker's attributes.
 type ControllerPoseTrackerConfig struct {
-	StreamConfig
+	// RDK decodes attributes with mapstructure, which only flattens embedded
+	// structs when told to.
+	StreamConfig `json:",squash"`
 }
 
 // Validate checks the attributes. The pose tracker depends on nothing.
