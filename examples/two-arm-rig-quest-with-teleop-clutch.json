@@ -1,0 +1,65 @@
+{
+  "modules": [
+    { "type": "registry", "name": "viam_quest", "module_id": "viam:quest", "version": "0.0.1" },
+    { "type": "registry", "name": "viam_teleop", "module_id": "viam:teleop", "version": "latest" }
+  ],
+  "components": [
+    {
+      "name": "quest-poses",
+      "api": "rdk:component:pose_tracker",
+      "model": "viam:quest:controller-pose-tracker",
+      "attributes": {},
+      "frame": {
+        "parent": "world",
+        "translation": { "x": 0, "y": 0, "z": 0 },
+        "orientation": { "type": "ov_degrees", "value": { "x": 0, "y": 0, "z": 1, "th": 0 } }
+      }
+    },
+    {
+      "name": "quest-right",
+      "api": "rdk:component:input_controller",
+      "model": "viam:quest:controller-input",
+      "attributes": {
+        "hand": "right",
+        "teleop_service": "teleop-clutch",
+        "teleop_pair": "right",
+        "gripper": "right-gripper",
+        "gripper_mode": "command",
+        "gripper_command": { "set": "$steps" },
+        "gripper_range": 850
+      }
+    },
+    {
+      "name": "quest-left",
+      "api": "rdk:component:input_controller",
+      "model": "viam:quest:controller-input",
+      "attributes": {
+        "hand": "left",
+        "teleop_service": "teleop-clutch",
+        "teleop_pair": "left",
+        "gripper": "left-gripper-override",
+        "gripper_mode": "command",
+        "gripper_command": { "set": "$steps" },
+        "gripper_range": 255,
+        "gripper_invert": true
+      }
+    }
+  ],
+  "services": [
+    {
+      "name": "teleop-clutch",
+      "api": "rdk:service:generic",
+      "model": "viam:teleop:clutch",
+      "attributes": {
+        "pose_tracker": "quest-poses",
+        "rotation_mode": "relative",
+        "scale": 1,
+        "max_speed_mm_per_s": 100,
+        "pairs": [
+          { "name": "right", "body": "right", "follower_component": "right-gripper" },
+          { "name": "left", "body": "left", "follower_component": "left-arm-override" }
+        ]
+      }
+    }
+  ]
+}

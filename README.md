@@ -166,6 +166,22 @@ Both models answer `{"command": "status"}` with the connection state:
 }
 ```
 
+## Example: two arms through `viam:teleop:clutch`
+
+[`examples/two-arm-rig-quest-with-teleop-clutch.json`](examples/two-arm-rig-quest-with-teleop-clutch.json)
+is what to add to a machine that already has two arms and grippers: the pose
+tracker, an input controller per hand linked to a clutch service, and the clutch
+service with a pair per arm. It is written for a rig with a uFactory gripper on
+the right (range 850) and a Robotiq on the left (range 255, inverted), and starts
+with a low speed cap.
+
+Before using it:
+
+- Run `adb reverse tcp:9001 tcp:9001` on the machine the Quest is plugged into.
+- Make sure no other teleop service can drive the same arms at the same time.
+- Set the yaw in the pose tracker's `frame` so pushing a controller forward moves
+  the arm forward.
+
 ## Development
 
 ```sh
