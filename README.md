@@ -4,9 +4,11 @@ A Viam module that exposes Meta Quest controllers as standard Viam components.
 It is fed by the [Quest Godot app](https://github.com/viam-labs/quest-godot-app),
 which sends controller poses and button state over USB.
 
-The module knows nothing about arms or teleoperation. It only reports where the
-controllers are and what is pressed, so any service that reads a pose tracker or
-an input controller can use it, for example [`viam:teleop:clutch`](https://github.com/viam-modules/teleop).
+The module does not move arms. It reports where the controllers are and what is
+pressed, so any service that reads a pose tracker or an input controller can use
+it, for example [`viam:teleop:clutch`](https://github.com/viam-modules/teleop).
+An [optional link](#optional-teleop-and-gripper-link) lets the grip start and
+stop such a service and the trigger drive a gripper.
 
 ## Requires the Quest Godot app
 
@@ -89,6 +91,53 @@ One component per controller.
 | `ButtonNorth` | B (right) or Y (left) | 0 or 1 |
 | `ButtonMenu` | Menu button | 0 or 1 |
 
+## Optional teleop and gripper link
+
+`viam:teleop:clutch` moves an arm from a pose tracker, but something has to tell
+it when to start and stop, and it does not drive a gripper for pose-tracker
+hands. These optional attributes on `controller-input` cover both. All motion
+logic stays in the teleop service; the link only forwards the grip and trigger.
+
+```json
+{
+  "name": "quest-right",
+  "api": "rdk:component:input_controller",
+  "model": "viam:quest:controller-input",
+  "attributes": {
+    "hand": "right",
+    "teleop_service": "teleop-clutch",
+    "teleop_pair": "right",
+    "gripper": "right-gripper",
+    "gripper_mode": "command",
+    "gripper_command": { "set": "$steps" },
+    "gripper_range": 850
+  }
+}
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `teleop_service` | string | none | Service sent `{"command": "start", "pair": ...}` when the grip is squeezed and `{"command": "stop", "pair": ...}` when it is released. |
+| `teleop_pair` | string | the hand | Pair name sent with start and stop. |
+| `gripper` | string | none | Gripper driven by the trigger. |
+| `gripper_mode` | string | `open_close` | `open_close` calls `Grab` when the trigger passes 0.6 and `Open` below 0.4. `command` sends `gripper_command` so the gripper follows the trigger. |
+| `gripper_command` | object | none | DoCommand template for `command` mode. `"$steps"` becomes `round(opening / 100 × gripper_range)` and `"$pct"` the opening percentage, where 100 is fully open (trigger released). |
+| `gripper_range` | float | `850` | Value of `$steps` when fully open. |
+| `gripper_invert` | bool | `false` | Flip the opening, for grippers whose largest value is closed. |
+
+How it behaves:
+
+- The grip is a deadman's switch. The gripper is only commanded while the grip is
+  held, at most 30 times a second.
+- If the stream goes stale, the grip counts as released and `stop` is sent.
+- A refused `start` (usually because the hand is not tracked yet) is retried five
+  times, then dropped until the grip is squeezed again.
+- If the teleop service ends the session by itself, for example on lost tracking,
+  release and squeeze the grip again to restart.
+
+With the link configured, `status` also reports `teleop_engaged`,
+`gripper_opening_pct` and `link_last_error`.
+
 ## Attributes
 
 Both models take the same optional connection attributes. Components with the
@@ -130,3 +179,5 @@ and active controls a few times a second, which is a quick check without an arm:
 ```sh
 go run ./cmd/print-quest-state -address localhost:8085
 ```
+
+Add `-arm <name>` to also print an arm's end position, to watch teleop move it.

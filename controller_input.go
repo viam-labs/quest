@@ -7,9 +7,11 @@ import (
 	"sync"
 	"time"
 
+	"go.viam.com/rdk/components/gripper"
 	"go.viam.com/rdk/components/input"
 	"go.viam.com/rdk/logging"
 	"go.viam.com/rdk/resource"
+	"go.viam.com/rdk/services/generic"
 )
 
 // ControllerInputModel exposes one Quest controller's buttons, trigger, grip and
@@ -53,16 +55,24 @@ func init() {
 // ControllerInputConfig is the input controller's attributes.
 type ControllerInputConfig struct {
 	StreamConfig
+	TeleopLinkConfig
 	// Hand is "left" or "right".
 	Hand string `json:"hand"`
 }
 
-// Validate checks the attributes. The input controller depends on nothing.
+// Validate checks the attributes. The input controller depends on the teleop
+// service and gripper only when they are configured.
 func (c *ControllerInputConfig) Validate(path string) ([]string, []string, error) {
 	if c.Hand != LeftBody && c.Hand != RightBody {
 		return nil, nil, fmt.Errorf("%s: hand must be %q or %q", path, LeftBody, RightBody)
 	}
-	return nil, nil, c.StreamConfig.validate(path)
+	if err := c.StreamConfig.validate(path); err != nil {
+		return nil, nil, err
+	}
+	if err := c.TeleopLinkConfig.validate(path); err != nil {
+		return nil, nil, err
+	}
+	return c.TeleopLinkConfig.dependencies(), nil, nil
 }
 
 type controllerInput struct {
@@ -73,6 +83,7 @@ type controllerInput struct {
 	stream        *ControllerStream
 	unsubscribe   func()
 	releaseStream func()
+	link          *teleopLink // nil unless a teleop service or gripper is configured
 
 	mu        sync.Mutex
 	events    map[input.Control]input.Event
@@ -80,22 +91,47 @@ type controllerInput struct {
 }
 
 func newControllerInput(
-	_ context.Context, _ resource.Dependencies, rawConf resource.Config, logger logging.Logger,
+	_ context.Context, deps resource.Dependencies, rawConf resource.Config, logger logging.Logger,
 ) (input.Controller, error) {
 	conf, err := resource.NativeConfig[*ControllerInputConfig](rawConf)
 	if err != nil {
 		return nil, err
 	}
+
+	var link *teleopLink
+	if conf.TeleopLinkConfig.enabled() {
+		var teleop commandable
+		if conf.TeleopService != "" {
+			service, err := generic.FromProvider(deps, conf.TeleopService)
+			if err != nil {
+				return nil, fmt.Errorf("teleop_service %q: %w", conf.TeleopService, err)
+			}
+			teleop = service
+		}
+		var grip grabber
+		if conf.Gripper != "" {
+			g, err := gripper.FromProvider(deps, conf.Gripper)
+			if err != nil {
+				return nil, fmt.Errorf("gripper %q: %w", conf.Gripper, err)
+			}
+			grip = g
+		}
+		link = newTeleopLink(conf.TeleopLinkConfig, conf.Hand, teleop, grip, logger)
+	}
+
 	addr := conf.addr()
 	stream, err := acquireSharedStream(addr, conf.staleAfter(), logger)
 	if err != nil {
+		if link != nil {
+			link.close()
+		}
 		return nil, err
 	}
-	return newControllerInputFromStream(rawConf.ResourceName(), conf.Hand, stream, func() { releaseSharedStream(addr) }, logger), nil
+	return newControllerInputFromStream(rawConf.ResourceName(), conf.Hand, stream, func() { releaseSharedStream(addr) }, link, logger), nil
 }
 
 func newControllerInputFromStream(
-	name resource.Name, hand string, stream *ControllerStream, releaseStream func(), logger logging.Logger,
+	name resource.Name, hand string, stream *ControllerStream, releaseStream func(), link *teleopLink, logger logging.Logger,
 ) *controllerInput {
 	c := &controllerInput{
 		Named:         name.AsNamed(),
@@ -103,6 +139,7 @@ func newControllerInputFromStream(
 		hand:          hand,
 		stream:        stream,
 		releaseStream: releaseStream,
+		link:          link,
 		events:        map[input.Control]input.Event{},
 		callbacks:     map[input.Control]map[input.EventType][]input.ControlFunction{},
 	}
@@ -188,7 +225,12 @@ func (c *controllerInput) handleFrame(frame Frame) {
 	button(LowerFaceControl, hand.AX)
 	button(UpperFaceControl, hand.BY)
 	button(MenuControl, hand.Menu)
+	gripHeld := c.events[GripPressedControl].Value == 1
 	c.mu.Unlock()
+
+	if c.link != nil {
+		c.link.update(gripHeld, hand.Trigger)
+	}
 
 	// Callbacks run outside the lock so they can call back into this controller.
 	ctx := context.Background()
@@ -233,22 +275,32 @@ func (c *controllerInput) RegisterControlCallback(
 }
 
 // DoCommand supports {"command": "status"}.
-func (c *controllerInput) DoCommand(_ context.Context, cmd map[string]interface{}) (map[string]interface{}, error) {
+func (c *controllerInput) DoCommand(ctx context.Context, cmd map[string]interface{}) (map[string]interface{}, error) {
 	if cmd["command"] == "status" {
-		return c.stream.Status(), nil
+		return c.Status(ctx)
 	}
 	return nil, fmt.Errorf("unknown command %v: the only command is \"status\"", cmd["command"])
 }
 
-// Status reports the connection to the Quest app.
+// Status reports the connection to the Quest app and, when configured, the
+// teleop and gripper link.
 func (c *controllerInput) Status(context.Context) (map[string]interface{}, error) {
-	return c.stream.Status(), nil
+	status := c.stream.Status()
+	if c.link != nil {
+		for key, value := range c.link.status() {
+			status[key] = value
+		}
+	}
+	return status, nil
 }
 
 func (c *controllerInput) Close(context.Context) error {
 	if c.unsubscribe != nil {
 		c.unsubscribe()
 		c.unsubscribe = nil
+	}
+	if c.link != nil {
+		c.link.close()
 	}
 	if c.releaseStream != nil {
 		c.releaseStream()

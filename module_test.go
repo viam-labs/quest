@@ -129,7 +129,7 @@ func TestPoseTrackerDropsBodiesWhenStale(t *testing.T) {
 
 func TestInputControllerEventsAndStaleRelease(t *testing.T) {
 	stream, send := testStream(t, 40*time.Millisecond)
-	controller := newControllerInputFromStream(input.Named("quest-right"), RightBody, stream, nil, logging.NewTestLogger(t))
+	controller := newControllerInputFromStream(input.Named("quest-right"), RightBody, stream, nil, nil, logging.NewTestLogger(t))
 	ctx := context.Background()
 
 	var mu sync.Mutex
@@ -180,7 +180,7 @@ func TestInputControllerEventsAndStaleRelease(t *testing.T) {
 
 func TestInputControllerGripHysteresis(t *testing.T) {
 	stream, _ := testStream(t, time.Second)
-	controller := newControllerInputFromStream(input.Named("quest-left"), LeftBody, stream, nil, logging.NewTestLogger(t))
+	controller := newControllerInputFromStream(input.Named("quest-left"), LeftBody, stream, nil, nil, logging.NewTestLogger(t))
 	pressed := func() bool {
 		events, _ := controller.Events(context.Background(), nil)
 		return events[GripPressedControl].Value == 1

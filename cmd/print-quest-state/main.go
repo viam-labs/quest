@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"go.viam.com/rdk/components/arm"
 	"go.viam.com/rdk/components/input"
 	"go.viam.com/rdk/components/posetracker"
 	"go.viam.com/rdk/logging"
@@ -25,6 +26,7 @@ func main() {
 	address := flag.String("address", "localhost:8085", "viam-server address")
 	tracker := flag.String("pose-tracker", "quest-poses", "pose tracker component name")
 	controllers := flag.String("controllers", "quest-left,quest-right", "input controller component names")
+	armName := flag.String("arm", "", "optional arm whose end position is printed too, to watch teleop move it")
 	interval := flag.Duration("interval", 250*time.Millisecond, "how often to print")
 	count := flag.Int("count", 0, "stop after this many prints (0 = until interrupted)")
 	flag.Parse()
@@ -54,6 +56,15 @@ func main() {
 			os.Exit(1)
 		}
 		inputs[name] = controller
+	}
+
+	var followerArm arm.Arm
+	if *armName != "" {
+		followerArm, err = arm.FromProvider(machine, *armName)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 
 	ticker := time.NewTicker(*interval)
@@ -99,6 +110,15 @@ func main() {
 			}
 			sort.Strings(active)
 			line = append(line, fmt.Sprintf("%s[%s]", name, strings.Join(active, " ")))
+		}
+		if followerArm != nil {
+			end, err := followerArm.EndPosition(ctx, nil)
+			if err != nil {
+				line = append(line, *armName+" error: "+err.Error())
+			} else {
+				p := end.Point()
+				line = append(line, fmt.Sprintf("%s end mm(%5.0f %5.0f %5.0f)", *armName, p.X, p.Y, p.Z))
+			}
 		}
 		fmt.Println(strings.Join(line, " | "))
 	}
