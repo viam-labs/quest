@@ -71,6 +71,8 @@ type ControllerStream struct {
 	stale       bool
 	subscribers map[int]func(Frame)
 	nextSubID   int
+
+	bridge *adbBridge // nil when the adb bridge is turned off
 }
 
 // NewControllerStream starts listening on addr ("host:port").
@@ -145,11 +147,19 @@ func (s *ControllerStream) Status() map[string]interface{} {
 		status["left_tracked"] = s.latest.Left.Tracked
 		status["right_tracked"] = s.latest.Right.Tracked
 	}
+	if s.bridge != nil {
+		status["adb_bridge"] = s.bridge.status()
+	} else {
+		status["adb_bridge"] = "off"
+	}
 	return status
 }
 
 // Close stops listening and drops the connection.
 func (s *ControllerStream) Close() {
+	if s.bridge != nil {
+		s.bridge.close()
+	}
 	s.cancel()
 	_ = s.listener.Close()
 	s.mu.Lock()
@@ -263,17 +273,25 @@ type sharedStream struct {
 	users  int
 }
 
-// acquireSharedStream returns the stream for addr, starting it if needed.
-func acquireSharedStream(addr string, staleAfter time.Duration, logger logging.Logger) (*ControllerStream, error) {
+// acquireSharedStream returns the stream for the config's address, starting it
+// (and its adb bridge) if needed. The first component to ask decides the settings.
+func acquireSharedStream(conf StreamConfig, logger logging.Logger) (*ControllerStream, error) {
+	addr := conf.addr()
 	sharedStreamsMu.Lock()
 	defer sharedStreamsMu.Unlock()
 	if shared, ok := sharedStreams[addr]; ok {
 		shared.users++
 		return shared.stream, nil
 	}
-	stream, err := NewControllerStream(addr, staleAfter, logger)
+	stream, err := NewControllerStream(addr, conf.staleAfter(), logger)
 	if err != nil {
 		return nil, err
+	}
+	if conf.adbBridgeEnabled() {
+		_, hostPort, _ := net.SplitHostPort(stream.Addr().String())
+		receiving := func() bool { _, fresh := stream.Latest(); return fresh }
+		stream.bridge = newAdbBridge(newAdbRunner(conf.AdbPath), hostPort, receiving, logger)
+		stream.bridge.start()
 	}
 	sharedStreams[addr] = &sharedStream{stream: stream, users: 1}
 	return stream, nil
@@ -302,7 +320,13 @@ type StreamConfig struct {
 	Host         string `json:"host,omitempty"`
 	Port         int    `json:"port,omitempty"`
 	StaleAfterMs int    `json:"stale_after_ms,omitempty"`
+	// AdbBridge keeps `adb reverse` set up and starts the Quest app. Defaults to true.
+	AdbBridge *bool `json:"adb_bridge,omitempty"`
+	// AdbPath is where adb is, when it is not on the PATH or in a usual location.
+	AdbPath string `json:"adb_path,omitempty"`
 }
+
+func (c StreamConfig) adbBridgeEnabled() bool { return c.AdbBridge == nil || *c.AdbBridge }
 
 func (c StreamConfig) validate(path string) error {
 	if c.Port < 0 || c.Port > 65535 {

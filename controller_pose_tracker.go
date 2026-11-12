@@ -55,7 +55,7 @@ func newControllerPoseTracker(
 		return nil, err
 	}
 	addr := conf.addr()
-	stream, err := acquireSharedStream(addr, conf.staleAfter(), logger)
+	stream, err := acquireSharedStream(conf.StreamConfig, logger)
 	if err != nil {
 		return nil, err
 	}
