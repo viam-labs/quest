@@ -1,6 +1,6 @@
 {
   "modules": [
-    { "type": "registry", "name": "viam_quest", "module_id": "viam:quest", "version": "0.0.1" },
+    { "type": "registry", "name": "viam_quest", "module_id": "viam:quest", "version": "0.0.2" },
     { "type": "registry", "name": "viam_teleop", "module_id": "viam:teleop", "version": "latest" }
   ],
   "components": [

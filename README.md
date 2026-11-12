@@ -22,7 +22,20 @@ stream this module reads.
 The Quest app connects to `127.0.0.1:9001` on the headset and writes one JSON
 line per rendered frame (about 72 a second). `adb reverse` bridges that port
 over the USB-C cable to the machine running `viam-server`, where this module
-listens:
+listens.
+
+The module sets that bridge up itself. While no data is arriving it looks for a
+headset every three seconds, runs `adb reverse`, and starts the Quest app if it
+is not running, so replugging the cable needs no manual step. Two things remain
+manual, once per machine:
+
+- **Install `adb`** on the machine running `viam-server` (for example
+  `apt install adb`).
+- **Approve the machine on the headset.** The first time it is plugged in, put
+  the headset on and accept the USB debugging prompt with "always allow".
+
+The `status` command reports where the bridge is, including when the headset is
+waiting for that approval. Set `"adb_bridge": false` to manage it yourself:
 
 ```sh
 adb reverse tcp:9001 tcp:9001
@@ -148,6 +161,8 @@ same host and port share one connection.
 | `port` | int | `9001` | TCP port to listen on. |
 | `host` | string | `127.0.0.1` | Address to listen on. |
 | `stale_after_ms` | int | `200` | How long without a frame before the controllers count as untracked and released. |
+| `adb_bridge` | bool | `true` | Keep `adb reverse` set up and start the Quest app on the headset. |
+| `adb_path` | string | found automatically | Path to `adb`, when it is not on the PATH or in a usual location. |
 | `hand` | string | required | Input controller only: `left` or `right`. |
 
 ## DoCommand
@@ -162,9 +177,15 @@ Both models answer `{"command": "status"}` with the connection state:
   "frames_received": 5120,
   "last_frame_age_ms": 6,
   "left_tracked": true,
-  "right_tracked": true
+  "right_tracked": true,
+  "adb_bridge": "receiving data"
 }
 ```
+
+`adb_bridge` is one of: `receiving data`, `port bridged, waiting for the Quest
+app to send data`, `no headset connected over USB`, `headset is waiting for
+approval: put it on and accept the USB debugging prompt`, `adb not found: install
+adb or set adb_path`, or `off`.
 
 ## Example: two arms through `viam:teleop:clutch`
 
@@ -177,7 +198,8 @@ with a low speed cap.
 
 Before using it:
 
-- Run `adb reverse tcp:9001 tcp:9001` on the machine the Quest is plugged into.
+- Install `adb` on the machine the Quest is plugged into, and approve that
+  machine on the headset the first time.
 - Make sure no other teleop service can drive the same arms at the same time.
 - Set the yaw in the pose tracker's `frame` so pushing a controller forward moves
   the arm forward.
@@ -188,6 +210,9 @@ Before using it:
 make test
 make bin/quest
 ```
+
+With a Quest plugged in, `QUEST_LIVE_ADB=1 go test -run TestLiveAdbBridge -v .`
+checks the adb bridge against the real headset.
 
 `cmd/print-quest-state` connects to a running `viam-server` and prints the poses
 and active controls a few times a second, which is a quick check without an arm:

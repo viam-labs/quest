@@ -122,7 +122,7 @@ func newControllerInput(
 	}
 
 	addr := conf.addr()
-	stream, err := acquireSharedStream(addr, conf.staleAfter(), logger)
+	stream, err := acquireSharedStream(conf.StreamConfig, logger)
 	if err != nil {
 		if link != nil {
 			link.close()
