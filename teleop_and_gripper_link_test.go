@@ -210,6 +210,39 @@ func TestLinkGripperCommandModeFollowsTrigger(t *testing.T) {
 	}
 }
 
+func TestLinkGripperWithoutGripFollowsTriggerOnlyWhileTracked(t *testing.T) {
+	gripper := &fakeGripper{}
+	teleop := &fakeTeleop{}
+	notRequired := false
+	link := newTeleopLink(TeleopLinkConfig{
+		TeleopService: "teleop", Gripper: "gripper", GripperMode: GripperModeCommand,
+		GripperCommand: map[string]interface{}{"set": "$steps"}, GripperRange: 850,
+		GripperRequiresGrip: &notRequired,
+	}, RightBody, teleop, gripper, logging.NewTestLogger(t))
+	defer link.close()
+
+	// Grip not held, controller tracked: the trigger drives the gripper anyway.
+	link.updateWithTracking(false, 0, true)
+	waitForList(t, "open without grip", gripper.list, "set=850")
+	link.updateWithTracking(false, 1, true)
+	waitForList(t, "closed without grip", gripper.list, "set=850", "set=0")
+
+	// Tracking lost (or the stream went stale): the trigger reads 0, but the
+	// gripper must hold what it has, not open and drop it.
+	link.updateWithTracking(false, 0, false)
+	time.Sleep(150 * time.Millisecond)
+	waitForList(t, "held while untracked", gripper.list, "set=850", "set=0")
+
+	// Tracked again with the trigger released: now it opens.
+	link.updateWithTracking(false, 0, true)
+	waitForList(t, "open when tracked again", gripper.list, "set=850", "set=0", "set=850")
+
+	// The arm was never started, because the grip was never held.
+	if commands := teleop.list(); len(commands) != 0 {
+		t.Fatalf("teleop received %v without the grip", commands)
+	}
+}
+
 func TestLinkConfigValidation(t *testing.T) {
 	for name, conf := range map[string]TeleopLinkConfig{
 		"pair without service":             {TeleopPair: "right"},
@@ -217,6 +250,7 @@ func TestLinkConfigValidation(t *testing.T) {
 		"command mode without a command":   {Gripper: "g", GripperMode: GripperModeCommand},
 		"command without command mode":     {Gripper: "g", GripperCommand: map[string]interface{}{"set": "$steps"}},
 		"gripper settings without gripper": {GripperRange: 255},
+		"grip requirement without gripper": {GripperRequiresGrip: new(bool)},
 	} {
 		if err := conf.validate("x"); err == nil {
 			t.Errorf("%s: expected a validation error", name)

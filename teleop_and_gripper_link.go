@@ -57,6 +57,10 @@ type TeleopLinkConfig struct {
 	GripperRange float64 `json:"gripper_range,omitempty"`
 	// GripperInvert flips the opening, for grippers whose largest value is closed.
 	GripperInvert bool `json:"gripper_invert,omitempty"`
+	// GripperRequiresGrip, true by default, only lets the trigger drive the
+	// gripper while the grip is held. Set it to false to use the gripper at any
+	// time; the arm still only moves while the grip is held.
+	GripperRequiresGrip *bool `json:"gripper_requires_grip,omitempty"`
 }
 
 func (c TeleopLinkConfig) validate(path string) error {
@@ -75,13 +79,18 @@ func (c TeleopLinkConfig) validate(path string) error {
 	default:
 		return fmt.Errorf("%s: gripper_mode must be %q or %q", path, GripperModeOpenClose, GripperModeCommand)
 	}
-	if c.Gripper == "" && (c.GripperMode != "" || c.GripperCommand != nil || c.GripperRange != 0 || c.GripperInvert) {
+	if c.Gripper == "" && (c.GripperMode != "" || c.GripperCommand != nil || c.GripperRange != 0 || c.GripperInvert ||
+		c.GripperRequiresGrip != nil) {
 		return fmt.Errorf("%s: gripper settings need gripper", path)
 	}
 	if c.GripperRange < 0 {
 		return fmt.Errorf("%s: gripper_range cannot be negative", path)
 	}
 	return nil
+}
+
+func (c TeleopLinkConfig) gripperRequiresGrip() bool {
+	return c.GripperRequiresGrip == nil || *c.GripperRequiresGrip
 }
 
 func (c TeleopLinkConfig) enabled() bool { return c.TeleopService != "" || c.Gripper != "" }
@@ -129,6 +138,7 @@ type teleopLink struct {
 	// What the controller wants.
 	gripHeld   bool
 	triggerPct float64 // 0 released, 100 fully pulled
+	tracked    bool    // the controller is tracked and its data is fresh
 	// What has been sent.
 	engaged         bool // start accepted and not yet stopped
 	startAbandoned  bool // start kept being refused; wait for a new squeeze
@@ -167,9 +177,17 @@ func newTeleopLink(conf TeleopLinkConfig, hand string, teleop commandable, gripp
 
 // update records the controller's latest grip and trigger state.
 func (l *teleopLink) update(gripHeld bool, trigger float64) {
+	l.updateWithTracking(gripHeld, trigger, true)
+}
+
+// updateWithTracking also records whether the controller is tracked. An
+// untracked controller, or a stale stream, reports a released trigger that nobody
+// released, so the gripper must not follow it.
+func (l *teleopLink) updateWithTracking(gripHeld bool, trigger float64, tracked bool) {
 	l.mu.Lock()
 	changed := gripHeld != l.gripHeld
 	l.gripHeld = gripHeld
+	l.tracked = tracked
 	l.triggerPct = math.Max(0, math.Min(1, trigger)) * 100
 	if !gripHeld {
 		l.startAbandoned = false
@@ -307,15 +325,20 @@ func (l *teleopLink) syncTeleop(ctx context.Context) {
 	l.logger.Debugf("teleop %s sent for pair %q", command, l.pair)
 }
 
-// syncGripper commands the gripper from the trigger, only while the grip is held
-// (and, with a teleop service, only while it is engaged), so the gripper is
-// covered by the same deadman's switch as the arm.
+// syncGripper commands the gripper from the trigger. By default that is only while
+// the grip is held (and, with a teleop service, only while it is engaged), so the
+// gripper is covered by the same deadman's switch as the arm. With
+// gripper_requires_grip false it follows the trigger whenever the controller is
+// tracked, and holds its last position when tracking or the stream is lost.
 func (l *teleopLink) syncGripper(ctx context.Context) {
 	if l.gripper == nil {
 		return
 	}
 	l.mu.Lock()
 	active := l.gripHeld && l.engaged
+	if !l.conf.gripperRequiresGrip() {
+		active = l.tracked
+	}
 	triggerPct := l.triggerPct
 	sent, lastOpening, grabbing := l.gripperSent, l.lastOpeningPct, l.gripperGrabbing
 	l.mu.Unlock()

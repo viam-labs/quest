@@ -15,6 +15,7 @@ func TestAttributesDecodeIntoEmbeddedConfigs(t *testing.T) {
 		"teleop_service": "teleop-clutch", "teleop_pair": "main",
 		"gripper": "right-gripper", "gripper_mode": "command",
 		"gripper_command": map[string]interface{}{"set": "$steps"}, "gripper_range": 255, "gripper_invert": true,
+		"gripper_requires_grip": false,
 	}
 	conf, err := resource.TransformAttributeMap[*ControllerInputConfig](attributes)
 	if err != nil {
@@ -26,6 +27,12 @@ func TestAttributesDecodeIntoEmbeddedConfigs(t *testing.T) {
 	if conf.TeleopService != "teleop-clutch" || conf.TeleopPair != "main" || conf.Gripper != "right-gripper" ||
 		conf.GripperMode != "command" || conf.GripperRange != 255 || !conf.GripperInvert || conf.GripperCommand["set"] != "$steps" {
 		t.Errorf("link attributes not decoded: %+v", conf.TeleopLinkConfig)
+	}
+	if conf.gripperRequiresGrip() {
+		t.Error("gripper_requires_grip: false was not decoded")
+	}
+	if !(TeleopLinkConfig{}).gripperRequiresGrip() {
+		t.Error("the gripper should require the grip by default")
 	}
 
 	tracker, err := resource.TransformAttributeMap[*ControllerPoseTrackerConfig](utils.AttributeMap{"port": 9100, "host": "0.0.0.0"})

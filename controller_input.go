@@ -231,7 +231,7 @@ func (c *controllerInput) handleFrame(frame Frame) {
 	c.mu.Unlock()
 
 	if c.link != nil {
-		c.link.update(gripHeld, hand.Trigger)
+		c.link.updateWithTracking(gripHeld, hand.Trigger, hand.Tracked)
 	}
 
 	// Callbacks run outside the lock so they can call back into this controller.
