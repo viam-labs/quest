@@ -137,11 +137,15 @@ logic stays in the teleop service; the link only forwards the grip and trigger.
 | `gripper_command` | object | none | DoCommand template for `command` mode. `"$steps"` becomes `round(opening / 100 × gripper_range)` and `"$pct"` the opening percentage, where 100 is fully open (trigger released). |
 | `gripper_range` | float | `850` | Value of `$steps` when fully open. |
 | `gripper_invert` | bool | `false` | Flip the opening, for grippers whose largest value is closed. |
+| `gripper_requires_grip` | bool | `true` | Only drive the gripper while the grip is held. Set to `false` to use the trigger at any time; the arm still needs the grip. |
 
 How it behaves:
 
 - The grip is a deadman's switch. The gripper is only commanded while the grip is
   held, at most 30 times a second.
+- With `gripper_requires_grip` set to `false`, the gripper follows the trigger
+  whenever the controller is tracked. If tracking or the stream is lost, it holds
+  its last position instead of opening.
 - If the stream goes stale, the grip counts as released and `stop` is sent.
 - A refused `start` (usually because the hand is not tracked yet) is retried five
   times, then dropped until the grip is squeezed again.
