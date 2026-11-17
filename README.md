@@ -167,7 +167,31 @@ same host and port share one connection.
 | `stale_after_ms` | int | `200` | How long without a frame before the controllers count as untracked and released. |
 | `adb_bridge` | bool | `true` | Keep `adb reverse` set up and start the Quest app on the headset. |
 | `adb_path` | string | found automatically | Path to `adb`, when it is not on the PATH or in a usual location. |
+| `keep_headset_awake_while_in_use` | bool | `false` | Hold the headset awake while the controllers are in use, so it can sit on a desk. See below. |
+| `headset_sleep_after_idle_minutes` | number | `5` | How long the controllers can be idle before the headset is allowed to sleep again. |
 | `hand` | string | required | Input controller only: `left` or `right`. |
+
+## Using the controllers with the headset off
+
+A Quest goes to sleep a few seconds after you take it off, and the controller
+stream stops with it. To teleoperate with the headset sitting on a desk or a
+mount, set `"keep_headset_awake_while_in_use": true` on every Quest component
+(components that share a connection share this setting, and the first one to
+start decides it). This needs adb, the same as the bridge.
+
+- While data is arriving and a controller is being pressed or moved, the module
+  tells the headset to behave as if it is being worn.
+- After `headset_sleep_after_idle_minutes` with no presses and no movement, it
+  hands control back to the headset's wear sensor, and the headset sleeps within
+  about 30 seconds. This matters for charging: an awake headset can use more
+  power than a USB port supplies (a USB-A port gives 4.5 W), so it only gains
+  charge while asleep.
+- To start again, wake the headset: press its power button, put it on for a
+  moment, or send `{"command": "wake_headset"}`. The module holds it awake as soon
+  as data arrives.
+
+The headset tracks the controllers with its own cameras, so keep it still and
+facing where your hands will be.
 
 ## DoCommand
 
@@ -182,7 +206,8 @@ Both models answer `{"command": "status"}` with the connection state:
   "last_frame_age_ms": 6,
   "left_tracked": true,
   "right_tracked": true,
-  "adb_bridge": "receiving data"
+  "adb_bridge": "receiving data",
+  "headset_keep_awake": "holding the headset awake"
 }
 ```
 
@@ -190,6 +215,14 @@ Both models answer `{"command": "status"}` with the connection state:
 app to send data`, `no headset connected over USB`, `headset is waiting for
 approval: put it on and accept the USB debugging prompt`, `adb not found: install
 adb or set adb_path`, or `off`.
+
+`headset_keep_awake` is one of: `holding the headset awake`, `headset may sleep:
+controllers idle`, `no headset reachable over adb`, or `off`.
+
+With `keep_headset_awake_while_in_use` set, both models also take
+`{"command": "wake_headset"}`, which wakes a sleeping headset and holds it awake,
+and `{"command": "sleep_headset"}`, which lets it sleep without waiting for the
+idle time. Both return the status.
 
 ## Example: two arms through `viam:teleop:clutch`
 

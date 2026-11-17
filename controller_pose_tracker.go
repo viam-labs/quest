@@ -104,12 +104,19 @@ func (t *controllerPoseTracker) Poses(
 	return poses, nil
 }
 
-// DoCommand supports {"command": "status"}.
-func (t *controllerPoseTracker) DoCommand(_ context.Context, cmd map[string]interface{}) (map[string]interface{}, error) {
+// DoCommand supports {"command": "status"}, and "wake_headset" and "sleep_headset"
+// when keep_headset_awake_while_in_use is set.
+func (t *controllerPoseTracker) DoCommand(ctx context.Context, cmd map[string]interface{}) (map[string]interface{}, error) {
 	if cmd["command"] == "status" {
 		return t.stream.Status(), nil
 	}
-	return nil, fmt.Errorf("unknown command %v: the only command is \"status\"", cmd["command"])
+	if handled, err := t.stream.HeadsetCommand(ctx, cmd["command"]); handled {
+		if err != nil {
+			return nil, err
+		}
+		return t.stream.Status(), nil
+	}
+	return nil, fmt.Errorf("unknown command %v: the commands are \"status\", \"wake_headset\" and \"sleep_headset\"", cmd["command"])
 }
 
 // Status reports the connection to the Quest app.

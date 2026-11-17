@@ -72,7 +72,8 @@ type ControllerStream struct {
 	subscribers map[int]func(Frame)
 	nextSubID   int
 
-	bridge *adbBridge // nil when the adb bridge is turned off
+	bridge    *adbBridge        // nil when the adb bridge is turned off
+	keepAwake *headsetKeepAwake // nil unless keep_headset_awake_while_in_use is set
 }
 
 // NewControllerStream starts listening on addr ("host:port").
@@ -152,11 +153,34 @@ func (s *ControllerStream) Status() map[string]interface{} {
 	} else {
 		status["adb_bridge"] = "off"
 	}
+	if s.keepAwake != nil {
+		status["headset_keep_awake"] = s.keepAwake.status()
+	} else {
+		status["headset_keep_awake"] = headsetKeepAwakeOff
+	}
 	return status
+}
+
+// HeadsetCommand runs the "wake_headset" and "sleep_headset" commands. It
+// reports false when the command is not one of those.
+func (s *ControllerStream) HeadsetCommand(ctx context.Context, command interface{}) (bool, error) {
+	if command != "wake_headset" && command != "sleep_headset" {
+		return false, nil
+	}
+	if s.keepAwake == nil {
+		return true, fmt.Errorf("%v needs \"keep_headset_awake_while_in_use\": true on the Quest components", command)
+	}
+	if command == "wake_headset" {
+		return true, s.keepAwake.wake(ctx)
+	}
+	return true, s.keepAwake.sleep(ctx)
 }
 
 // Close stops listening and drops the connection.
 func (s *ControllerStream) Close() {
+	if s.keepAwake != nil {
+		s.keepAwake.close()
+	}
 	if s.bridge != nil {
 		s.bridge.close()
 	}
@@ -293,6 +317,12 @@ func acquireSharedStream(conf StreamConfig, logger logging.Logger) (*ControllerS
 		stream.bridge = newAdbBridge(newAdbRunner(conf.AdbPath), hostPort, receiving, logger)
 		stream.bridge.start()
 	}
+	if conf.KeepHeadsetAwakeWhileInUse {
+		idleAfter := time.Duration(conf.HeadsetSleepAfterIdleMinutes * float64(time.Minute))
+		stream.keepAwake = newHeadsetKeepAwake(newAdbRunner(conf.AdbPath), idleAfter, logger)
+		stream.Subscribe(stream.keepAwake.observe)
+		stream.keepAwake.start()
+	}
 	sharedStreams[addr] = &sharedStream{stream: stream, users: 1}
 	return stream, nil
 }
@@ -324,6 +354,12 @@ type StreamConfig struct {
 	AdbBridge *bool `json:"adb_bridge,omitempty"`
 	// AdbPath is where adb is, when it is not on the PATH or in a usual location.
 	AdbPath string `json:"adb_path,omitempty"`
+	// KeepHeadsetAwakeWhileInUse makes the headset behave as if it is being worn
+	// while the controllers are in use, so it can sit on a desk. Needs adb.
+	KeepHeadsetAwakeWhileInUse bool `json:"keep_headset_awake_while_in_use,omitempty"`
+	// HeadsetSleepAfterIdleMinutes is how long the controllers can be idle before
+	// the headset is allowed to sleep again. Defaults to 5.
+	HeadsetSleepAfterIdleMinutes float64 `json:"headset_sleep_after_idle_minutes,omitempty"`
 }
 
 func (c StreamConfig) adbBridgeEnabled() bool { return c.AdbBridge == nil || *c.AdbBridge }
@@ -334,6 +370,9 @@ func (c StreamConfig) validate(path string) error {
 	}
 	if c.StaleAfterMs < 0 {
 		return fmt.Errorf("%s: stale_after_ms cannot be negative", path)
+	}
+	if c.HeadsetSleepAfterIdleMinutes < 0 {
+		return fmt.Errorf("%s: headset_sleep_after_idle_minutes cannot be negative", path)
 	}
 	return nil
 }
