@@ -276,12 +276,19 @@ func (c *controllerInput) RegisterControlCallback(
 	return nil
 }
 
-// DoCommand supports {"command": "status"}.
+// DoCommand supports {"command": "status"}, and "wake_headset" and "sleep_headset"
+// when keep_headset_awake_while_in_use is set.
 func (c *controllerInput) DoCommand(ctx context.Context, cmd map[string]interface{}) (map[string]interface{}, error) {
 	if cmd["command"] == "status" {
 		return c.Status(ctx)
 	}
-	return nil, fmt.Errorf("unknown command %v: the only command is \"status\"", cmd["command"])
+	if handled, err := c.stream.HeadsetCommand(ctx, cmd["command"]); handled {
+		if err != nil {
+			return nil, err
+		}
+		return c.Status(ctx)
+	}
+	return nil, fmt.Errorf("unknown command %v: the commands are \"status\", \"wake_headset\" and \"sleep_headset\"", cmd["command"])
 }
 
 // Status reports the connection to the Quest app and, when configured, the
