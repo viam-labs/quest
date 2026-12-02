@@ -3,7 +3,7 @@
 The `viam:quest` module exposes Meta Quest controllers as standard Viam components. It is fed by the [Quest Godot app](https://github.com/viam-labs/quest-godot-app), which streams controller poses and button state over USB.
 
 1. **`viam:quest:controller-pose-tracker`** — A pose tracker that reports both controllers as the bodies `left` and `right`.
-2. **`viam:quest:controller-input`** — An input controller for one controller's trigger, grip, thumbstick and buttons, with an optional link that starts and stops a teleop service and drives a gripper.
+2. **`viam:quest:controller-input`** — An input controller for one controller's trigger, grip, thumbstick and buttons, with an optional link that starts and stops a teleop service and drives a gripper, and optional button actions such as sending an arm home.
 
 The module does not move arms. Anything that reads a pose tracker or an input controller can use it, for example [`viam:teleop:clutch`](https://github.com/viam-modules/teleop).
 
@@ -152,6 +152,9 @@ The optional teleop link covers what `viam:teleop:clutch` needs from outside: so
   "gripper_range": 850,
   "gripper_invert": false,
   "gripper_requires_grip": true,
+  "button_actions": {
+    "south": { "switch": "arm-right-reset", "position": 2 }
+  },
   "port": 9001,
   "host": "127.0.0.1",
   "stale_after_ms": 200,
@@ -173,6 +176,7 @@ The optional teleop link covers what `viam:teleop:clutch` needs from outside: so
 | `gripper_range`                    | float  | No       | Value of `$steps` when fully open. Defaults to `850`. Needs `gripper`.                                                                                                                                        |
 | `gripper_invert`                   | bool   | No       | Flip the opening, for grippers whose largest value is closed. Defaults to `false`. Needs `gripper`.                                                                                                           |
 | `gripper_requires_grip`            | bool   | No       | Only drive the gripper while the grip is held. Set to `false` to use the trigger at any time; the arm still needs the grip. Defaults to `true`. Needs `gripper`.                                              |
+| `button_actions`                   | object | No       | Switch positions to set when a button is pressed. Keys are `south` (A or X), `north` (B or Y) and `menu`; each value is `{"switch": "<name>", "position": <int>}`. See [Button actions](#button-actions).          |
 | `port`                             | int    | No       | TCP port to listen on for the Quest app. Defaults to `9001`.                                                                                                                                                  |
 | `host`                             | string | No       | Address to listen on. Defaults to `127.0.0.1`, which is all `adb reverse` needs.                                                                                                                              |
 | `stale_after_ms`                   | int    | No       | How long without a frame before the controllers count as untracked and released. Defaults to `200`.                                                                                                           |
@@ -189,6 +193,21 @@ How the teleop link behaves:
 - A refused `start` (usually because the hand is not tracked yet) is retried five times, then dropped until the grip is squeezed again.
 - If the teleop service ends the session by itself, for example on lost tracking, release and squeeze the grip again to restart.
 
+### Button actions
+
+`button_actions` sets a switch to a position when a button is pressed. With an [`erh:vmodutils:arm-position-saver`](https://github.com/erh/vmodutils#model-erhvmodutilsarm-position-saver) switch, position `2` moves the arm to its saved pose, so a button can send the arm home:
+
+```json
+"button_actions": {
+  "south": { "switch": "arm-right-reset", "position": 2 }
+}
+```
+
+- An action runs once per press, not repeatedly while the button is held.
+- Presses are ignored while the grip is held, so the arm is never sent home mid-move, and while a previous action is still running.
+- While an action runs, the teleop link holds teleop off: squeezing the grip during the move starts teleop only once the move finishes.
+- An action that takes longer than a minute is cancelled.
+
 ### DoCommand
 
 `status`, `wake_headset` and `sleep_headset` work as on [`controller-pose-tracker`](#model-viamquestcontroller-pose-tracker). With the teleop link configured, `status` also reports:
@@ -200,6 +219,16 @@ How the teleop link behaves:
   "gripper_commands_sent": 42,
   "gripper_opening_pct": 100,
   "link_last_error": "<string>"
+}
+```
+
+With `button_actions` configured, `status` also reports:
+
+```json
+{
+  "button_actions_run": 3,
+  "button_action_running": "",
+  "button_action_last_error": "<string>"
 }
 ```
 
