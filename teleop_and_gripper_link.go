@@ -139,6 +139,7 @@ type teleopLink struct {
 	gripHeld   bool
 	triggerPct float64 // 0 released, 100 fully pulled
 	tracked    bool    // the controller is tracked and its data is fresh
+	paused     bool    // a button action is moving the arm; hold teleop off
 	// What has been sent.
 	engaged         bool // start accepted and not yet stopped
 	startAbandoned  bool // start kept being refused; wait for a new squeeze
@@ -198,6 +199,18 @@ func (l *teleopLink) updateWithTracking(gripHeld bool, trigger float64, tracked 
 		case l.wake <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// setPaused holds teleop off (stopping it if engaged) while a button action moves
+// the arm, and lets it start again afterwards if the grip is still held.
+func (l *teleopLink) setPaused(paused bool) {
+	l.mu.Lock()
+	l.paused = paused
+	l.mu.Unlock()
+	select {
+	case l.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -271,7 +284,7 @@ func (l *teleopLink) syncTeleop(ctx context.Context) {
 		return
 	}
 	l.mu.Lock()
-	wantEngaged, engaged, abandoned := l.gripHeld, l.engaged, l.startAbandoned
+	wantEngaged, engaged, abandoned := l.gripHeld && !l.paused, l.engaged, l.startAbandoned
 	l.mu.Unlock()
 	if wantEngaged == engaged || (wantEngaged && abandoned) {
 		return
@@ -292,7 +305,7 @@ func (l *teleopLink) syncTeleop(ctx context.Context) {
 		}
 		// A start is not worth sending once the grip has been let go.
 		l.mu.Lock()
-		stillWanted := l.gripHeld == wantEngaged
+		stillWanted := (l.gripHeld && !l.paused) == wantEngaged
 		l.mu.Unlock()
 		if !stillWanted {
 			return

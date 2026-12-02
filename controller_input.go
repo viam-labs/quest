@@ -9,6 +9,7 @@ import (
 
 	"go.viam.com/rdk/components/gripper"
 	"go.viam.com/rdk/components/input"
+	toggleswitch "go.viam.com/rdk/components/switch"
 	"go.viam.com/rdk/logging"
 	"go.viam.com/rdk/resource"
 	"go.viam.com/rdk/services/generic"
@@ -58,6 +59,9 @@ type ControllerInputConfig struct {
 	TeleopLinkConfig `json:",squash"`
 	// Hand is "left" or "right".
 	Hand string `json:"hand"`
+	// ButtonActions maps "south", "north" or "menu" to a switch position to set
+	// when that button is pressed.
+	ButtonActions map[string]ButtonAction `json:"button_actions,omitempty"`
 }
 
 // Validate checks the attributes. The input controller depends on the teleop
@@ -72,7 +76,11 @@ func (c *ControllerInputConfig) Validate(path string) ([]string, []string, error
 	if err := c.TeleopLinkConfig.validate(path); err != nil {
 		return nil, nil, err
 	}
-	return c.TeleopLinkConfig.dependencies(), nil, nil
+	actionDeps, err := validateButtonActions(path, c.ButtonActions)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(c.TeleopLinkConfig.dependencies(), actionDeps...), nil, nil
 }
 
 type controllerInput struct {
@@ -85,7 +93,8 @@ type controllerInput struct {
 	stream        *ControllerStream
 	unsubscribe   func()
 	releaseStream func()
-	link          *teleopLink // nil unless a teleop service or gripper is configured
+	link          *teleopLink    // nil unless a teleop service or gripper is configured
+	buttons       *buttonActions // nil unless button_actions is configured
 
 	mu        sync.Mutex
 	events    map[input.Control]input.Event
@@ -98,6 +107,15 @@ func newControllerInput(
 	conf, err := resource.NativeConfig[*ControllerInputConfig](rawConf)
 	if err != nil {
 		return nil, err
+	}
+
+	var bound []boundButtonAction
+	for button, action := range conf.ButtonActions {
+		target, err := toggleswitch.FromProvider(deps, action.Switch)
+		if err != nil {
+			return nil, fmt.Errorf("button_actions.%s: switch %q: %w", button, action.Switch, err)
+		}
+		bound = append(bound, boundButtonAction{button: button, switchName: action.Switch, position: action.Position, target: target})
 	}
 
 	var link *teleopLink
@@ -129,7 +147,17 @@ func newControllerInput(
 		}
 		return nil, err
 	}
-	return newControllerInputFromStream(rawConf.ResourceName(), conf.Hand, stream, func() { releaseSharedStream(addr) }, link, logger), nil
+	c := newControllerInputFromStream(rawConf.ResourceName(), conf.Hand, stream, func() { releaseSharedStream(addr) }, link, logger)
+	if len(bound) > 0 {
+		c.setButtonActions(newButtonActions(bound, link, logger))
+	}
+	return c, nil
+}
+
+func (c *controllerInput) setButtonActions(buttons *buttonActions) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.buttons = buttons
 }
 
 func newControllerInputFromStream(
@@ -181,6 +209,7 @@ func (c *controllerInput) handleFrame(frame Frame) {
 		event input.Event
 	}
 	var firings []firing
+	var presses []input.Control
 
 	c.mu.Lock()
 	update := func(event input.Event) {
@@ -214,6 +243,9 @@ func (c *controllerInput) handleFrame(frame Frame) {
 		event := input.Event{Time: now, Event: input.ButtonRelease, Control: control, Value: 0}
 		if pressed {
 			event.Event, event.Value = input.ButtonPress, 1
+			if c.buttons != nil && c.buttons.handles(control) {
+				presses = append(presses, control)
+			}
 		}
 		update(event)
 	}
@@ -232,7 +264,12 @@ func (c *controllerInput) handleFrame(frame Frame) {
 	button(UpperFaceControl, hand.BY)
 	button(MenuControl, hand.Menu)
 	gripHeld := c.events[GripPressedControl].Value == 1
+	buttons := c.buttons
 	c.mu.Unlock()
+
+	for _, control := range presses {
+		buttons.pressed(control, gripHeld)
+	}
 
 	if c.link != nil {
 		c.link.updateWithTracking(gripHeld, hand.Trigger, hand.Tracked)
@@ -304,6 +341,14 @@ func (c *controllerInput) Status(context.Context) (map[string]interface{}, error
 			status[key] = value
 		}
 	}
+	c.mu.Lock()
+	buttons := c.buttons
+	c.mu.Unlock()
+	if buttons != nil {
+		for key, value := range buttons.status() {
+			status[key] = value
+		}
+	}
 	return status, nil
 }
 
@@ -311,6 +356,12 @@ func (c *controllerInput) Close(context.Context) error {
 	if c.unsubscribe != nil {
 		c.unsubscribe()
 		c.unsubscribe = nil
+	}
+	c.mu.Lock()
+	buttons := c.buttons
+	c.mu.Unlock()
+	if buttons != nil {
+		buttons.close()
 	}
 	if c.link != nil {
 		c.link.close()
