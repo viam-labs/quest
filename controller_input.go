@@ -1,4 +1,4 @@
-package questviammodule
+package quest
 
 import (
 	"context"
@@ -14,9 +14,7 @@ import (
 	"go.viam.com/rdk/services/generic"
 )
 
-// ControllerInputModel exposes one Quest controller's buttons, trigger, grip and
-// thumbstick as a standard input controller.
-var ControllerInputModel = resource.NewModel("viam", "quest", "controller-input")
+var ControllerInputModel = NamespaceFamily.WithModel("controller-input")
 
 // How each Quest input appears as an input controller control.
 const (
@@ -78,7 +76,9 @@ func (c *ControllerInputConfig) Validate(path string) ([]string, []string, error
 }
 
 type controllerInput struct {
-	resource.Named
+	resource.AlwaysRebuild
+
+	name resource.Name
 
 	logger        logging.Logger
 	hand          string
@@ -136,7 +136,7 @@ func newControllerInputFromStream(
 	name resource.Name, hand string, stream *ControllerStream, releaseStream func(), link *teleopLink, logger logging.Logger,
 ) *controllerInput {
 	c := &controllerInput{
-		Named:         name.AsNamed(),
+		name:          name,
 		logger:        logger,
 		hand:          hand,
 		stream:        stream,
@@ -155,6 +155,10 @@ func newControllerInputFromStream(
 	}
 	c.unsubscribe = stream.Subscribe(c.handleFrame)
 	return c
+}
+
+func (c *controllerInput) Name() resource.Name {
+	return c.name
 }
 
 func isButton(control input.Control) bool {

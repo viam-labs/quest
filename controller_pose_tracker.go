@@ -1,4 +1,4 @@
-package questviammodule
+package quest
 
 import (
 	"context"
@@ -10,9 +10,7 @@ import (
 	"go.viam.com/rdk/resource"
 )
 
-// ControllerPoseTrackerModel reports the Quest controllers' poses as the bodies
-// "left" and "right".
-var ControllerPoseTrackerModel = resource.NewModel("viam", "quest", "controller-pose-tracker")
+var ControllerPoseTrackerModel = NamespaceFamily.WithModel("controller-pose-tracker")
 
 // Body names returned by the pose tracker.
 const (
@@ -40,7 +38,9 @@ func (c *ControllerPoseTrackerConfig) Validate(path string) ([]string, []string,
 }
 
 type controllerPoseTracker struct {
-	resource.Named
+	resource.AlwaysRebuild
+
+	name resource.Name
 
 	logger        logging.Logger
 	stream        *ControllerStream
@@ -66,11 +66,15 @@ func newControllerPoseTrackerFromStream(
 	name resource.Name, stream *ControllerStream, releaseStream func(), logger logging.Logger,
 ) *controllerPoseTracker {
 	return &controllerPoseTracker{
-		Named:         name.AsNamed(),
+		name:          name,
 		logger:        logger,
 		stream:        stream,
 		releaseStream: releaseStream,
 	}
+}
+
+func (t *controllerPoseTracker) Name() resource.Name {
+	return t.name
 }
 
 // Poses returns the pose of each tracked controller, in millimeters and Viam's
