@@ -8,7 +8,7 @@
   "entrypoint": "bin/quest",
   "first_run": "",
   "build": {
-    "build": "make module.tar.gz",
+    "build": "make module",
     "setup": "make setup",
     "path": "module.tar.gz",
     "arch": [

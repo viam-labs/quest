@@ -1,19 +1,28 @@
-MODULE_BINARY := bin/quest
-GO_SRC := $(shell find . -name '*.go')
+GO_BUILD_ENV   := CGO_ENABLED=0 GOOS=$(VIAM_BUILD_OS) GOARCH=$(VIAM_BUILD_ARCH)
+GO_BUILD_FLAGS := -tags no_cgo -ldflags "-s -w"
+MODULE_BINARY  := bin/quest
 
-$(MODULE_BINARY): Makefile go.mod $(GO_SRC)
-	GOOS=$(VIAM_BUILD_OS) GOARCH=$(VIAM_BUILD_ARCH) go build -o $(MODULE_BINARY) ./cmd/module
+$(MODULE_BINARY): bin *.go cmd/module/*.go go.mod meta.json
+	$(GO_BUILD_ENV) go build $(GO_BUILD_FLAGS) -o $(MODULE_BINARY) cmd/module/cmd.go
 
-lint:
-	gofmt -s -w .
-
+# tests run on the host, not the cross-compile target
 test:
 	go test -race ./...
 
-module.tar.gz: meta.json $(MODULE_BINARY)
-	tar czf $@ meta.json $(MODULE_BINARY)
+lint:
+	gofmt -w -s .
 
-setup:
+update:
+	go get go.viam.com/rdk@latest
 	go mod tidy
 
-.PHONY: lint test setup
+module: $(MODULE_BINARY) test
+	tar czf module.tar.gz $(MODULE_BINARY) meta.json
+
+bin:
+	-mkdir bin
+
+setup:
+	go mod download
+
+.PHONY: test lint update module setup

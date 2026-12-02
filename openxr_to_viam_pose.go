@@ -1,4 +1,4 @@
-package questviammodule
+package quest
 
 import (
 	"github.com/golang/geo/r3"
