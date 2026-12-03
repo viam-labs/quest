@@ -1,7 +1,7 @@
 {
   "$schema": "https://dl.viam.dev/module.schema.json",
   "module_id": "viam:quest",
-  "visibility": "private",
+  "visibility": "public",
   "url": "https://github.com/viam-labs/quest",
   "description": "Meta Quest controllers as a Viam pose tracker and input controller, fed over USB by the Quest Godot app (github.com/viam-labs/quest-godot-app)",
   "markdown_link": "README.md",
